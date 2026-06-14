@@ -1,60 +1,44 @@
-"""Retrieval: загрузка TF-IDF индекса и поиск top-k по cosine similarity."""
+"""Retrieval: загрузка эмбеддингов и поиск top-k по cosine similarity."""
 
-import pickle
+import numpy as np
 from pathlib import Path
-
-import scipy.sparse
-from sklearn.metrics.pairwise import cosine_similarity
+from sentence_transformers import SentenceTransformer
 
 from app.chunker import load_documents
-from app.config import (
-    INDEX_CHUNKS_JSONL,
-    MATRIX_NPZ,
-    TOP_K,
-    VECTORIZER_PKL,
-)
+from app.config import TOP_K, INDEX_CHUNKS_JSONL
 
 
 class Retriever:
     def __init__(
         self,
-        vectorizer_path: Path = VECTORIZER_PKL,
-        matrix_path: Path = MATRIX_NPZ,
         chunks_path: Path = INDEX_CHUNKS_JSONL,
+        model_name: str = "paraphrase-multilingual-MiniLM-L12-v2",
     ) -> None:
-        self.vectorizer = self._load_vectorizer(vectorizer_path)
-        self.matrix = self._load_matrix(matrix_path)
+        print("Загрузка модели для эмбеддингов...")
+        self.model = SentenceTransformer(model_name)
         self.chunks = load_documents(chunks_path)
-
-        if self.matrix.shape[0] != len(self.chunks):
-            raise ValueError("Число строк матрицы не совпадает с числом чанков")
-
-    @staticmethod
-    def _load_vectorizer(path: Path):
-        if not path.exists():
-            raise FileNotFoundError(
-                f"Индекс не найден: {path}. Запустите: uv run python scripts/build_index.py"
-            )
-        with path.open("rb") as f:
-            return pickle.load(f)
-
-    @staticmethod
-    def _load_matrix(path: Path) -> scipy.sparse.csr_matrix:
-        if not path.exists():
-            raise FileNotFoundError(
-                f"Индекс не найден: {path}. Запустите: uv run python scripts/build_index.py"
-            )
-        return scipy.sparse.load_npz(path)
+        
+        # Загружаем или вычисляем эмбеддинги
+        embeddings_path = chunks_path.parent / "embeddings.npy"
+        if embeddings_path.exists():
+            print("Загрузка сохраненных эмбеддингов...")
+            self.embeddings = np.load(embeddings_path)
+        else:
+            print("Вычисление эмбеддингов для всех чанков...")
+            texts = [chunk["text"] for chunk in self.chunks]
+            self.embeddings = self.model.encode(texts, show_progress_bar=True)
+            np.save(embeddings_path, self.embeddings)
+            print(f"Эмбеддинги сохранены в {embeddings_path}")
 
     def search(self, query: str, k: int = TOP_K) -> list[dict]:
         if not query.strip():
             return []
-
+        
         k = min(k, len(self.chunks))
-        query_vec = self.vectorizer.transform([query.strip()])
-        scores = cosine_similarity(query_vec, self.matrix).flatten()
-
-        top_indices = scores.argsort()[::-1][:k]
+        query_embedding = self.model.encode([query.strip()])
+        scores = np.dot(self.embeddings, query_embedding.T).flatten()
+        
+        top_indices = np.argsort(scores)[::-1][:k]
         results = []
         for idx in top_indices:
             chunk = self.chunks[idx]

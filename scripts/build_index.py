@@ -1,4 +1,4 @@
-"""Build TF-IDF index: ingest + chunk + fit + save."""
+"""Build TF-IDF index: ingest + chunk + fit + save + embeddings."""
 
 import pickle
 import shutil
@@ -6,7 +6,9 @@ import sys
 from pathlib import Path
 
 import scipy.sparse
+import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
+from sentence_transformers import SentenceTransformer
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -56,6 +58,14 @@ def run() -> int:
     vectorizer, matrix = build_tfidf(texts)
     save_index(vectorizer, matrix)
     print(f"Документов: {doc_count}, чанков: {chunk_count}, матрица: {matrix.shape}")
+    
+    # Сохраняем эмбеддинги для быстрого поиска по смыслу
+    print("Вычисление эмбеддингов...")
+    model = SentenceTransformer("paraphrase-multilingual-MiniLM-L12-v2")
+    embeddings = model.encode(texts, show_progress_bar=True)
+    np.save(DATA_INDEX / "embeddings.npy", embeddings)
+    print(f"Эмбеддинги сохранены: {embeddings.shape}")
+    
     return chunk_count
 
 
